@@ -26,6 +26,8 @@ A simple URL shortener written in Go with a React frontend and Postgres database
 
 The recommended way to test and deploy is using Docker. You will need to run both the `go-url` app, and the Postgres database.
 
+For production deployment options and examples, see the [deployment guides](docs/deployment/README.md).
+
 **Start Postgres**
 
 ```sh
