@@ -29,9 +29,13 @@ At minimum, configure `HOSTS` with the public hostname(s) and `APP_URI` with the
 | `SERVICE_VERSION` | Version included in structured logs; container images set this automatically. |
 | `SERVICE_ENVIRONMENT` | Deployment environment included in structured logs. |
 | `SENTRY_API_DSN` | Optional Sentry DSN for the API. |
-| `SENTRY_FRONTEND_DSN` | Optional Sentry DSN for the frontend. |
+| `SENTRY_FRONTEND_DSN` | Optional Sentry DSN for the frontend, written to `public/config.js` by the container entrypoint. |
 
 The [README environment configuration reference](../../README.md#environment-configuration) documents all application variables, including Slack and authentication settings. Do not put credentials in a ConfigMap or a checked-in environment file. Keep database passwords and authentication secrets in a secret manager or an access-restricted secret file.
+
+On startup, the application creates and updates its PostgreSQL schema. Its database role must be able to create and alter tables and create indexes in the target schema (and own existing tables it must alter). Startup fails if schema initialization fails; take a database backup before upgrading.
+
+The application does not configure TLS for its PostgreSQL connection or provide PostgreSQL TLS environment variables. Use a protected network and, where encryption is required, a separately managed encrypted tunnel or database proxy that accepts the application's connection and securely connects to PostgreSQL. HTTPS at the reverse proxy does not encrypt database traffic.
 
 ## Reverse proxy and TLS
 
@@ -57,9 +61,9 @@ server {
         proxy_pass http://127.0.0.1:1323;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
     }
 }
 ```
 
-Only enable `ALLOW_FORWARDED_FOR` when the application is reachable exclusively through trusted proxies, and set `FORWARDED_FOR_TRUST_LEVEL` to match the proxy chain. This is required only when using forwarded client IPs, such as with `ALLOWED_IPS`.
+The example overwrites any client-supplied `X-Forwarded-For` header and assumes Nginx is the only proxy. Only enable `ALLOW_FORWARDED_FOR` when the application is reachable exclusively through trusted proxies, and set `FORWARDED_FOR_TRUST_LEVEL` to match the sanitized proxy chain. This is required only when using forwarded client IPs, such as with `ALLOWED_IPS`. If another proxy precedes Nginx, configure trusted real-IP handling and sanitize the chain for that topology before relying on forwarded addresses.

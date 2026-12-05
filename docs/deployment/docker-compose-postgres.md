@@ -68,7 +68,7 @@ The Compose network lets the app reach PostgreSQL at `postgres:5432`. PostgreSQL
 
 ## Persistence and upgrades
 
-Compose creates the named `postgres-data` volume and retains it when containers are recreated. Back it up using a PostgreSQL-aware procedure and test restores. `docker compose down` preserves the named volume; `docker compose down -v` removes it and permanently deletes the database data.
+Compose creates the named `postgres-data` volume and retains it when containers are recreated. Back it up using a PostgreSQL-aware procedure and test restores. `docker compose down` preserves the named volume; `docker compose down -v` removes it and permanently deletes the database data. PostgreSQL's initialization environment variables apply only to an empty data directory; changing `POSTGRES_PASS` in `.env` does not rotate the password in an existing database. Rotate it in PostgreSQL and update the app configuration as a coordinated operation.
 
 Before upgrading, review release notes and back up the database. Change `GO_URL_IMAGE` to a specific tested version, then run:
 
