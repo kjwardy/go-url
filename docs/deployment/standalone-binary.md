@@ -36,6 +36,13 @@ The service account needs read and execute access to the application files, not 
 
 Create `/etc/go-url/go-url.env` with the basic required values and database settings:
 
+```sh
+sudo install -d -o root -g go-url -m 0750 /etc/go-url
+sudo install -o root -g go-url -m 0640 /dev/null /etc/go-url/go-url.env
+```
+
+Then edit the file:
+
 ```dotenv
 HOSTS=go.example.com
 APP_URI=https://go.example.com
@@ -55,7 +62,15 @@ sudo chown root:go-url /etc/go-url/go-url.env
 sudo chmod 0640 /etc/go-url/go-url.env
 ```
 
-`HOSTS` and `APP_URI` are required. The application defaults to port `1323` and PostgreSQL at `localhost:5432`; configure the database variables explicitly for an external database. Refer to the [complete environment reference](../../README.md#environment-configuration) for logging, Sentry, Slack, and authentication options. Store authentication secrets in the same protected way and see the [authentication overview](../authentication/README.md).
+`HOSTS` and `APP_URI` are required. The application defaults to port `1323` and PostgreSQL at `localhost:5432`; configure the database variables explicitly for an external database. See the [database connectivity notes](README.md#configuration) for schema permissions and the lack of native PostgreSQL TLS configuration. Refer to the [complete environment reference](../../README.md#environment-configuration) for logging, Sentry, Slack, and authentication options. Store authentication secrets in the same protected way and see the [authentication overview](../authentication/README.md).
+
+Unlike the container entrypoint, the standalone binary does not write frontend settings from its environment. The build's `public/config.js` defaults to an empty configuration. To enable frontend Sentry or set its reported version, configure that file during deployment, for example:
+
+```js
+window.appConfig = {"SENTRY_FRONTEND_DSN":"https://public-key@sentry.example.com/1","SERVICE_VERSION":"v1.5.0"};
+```
+
+This file is served to browsers: do not put secrets in it. Set `SENTRY_API_DSN` and `SERVICE_VERSION` in the service environment separately for the API.
 
 ## Supervise with systemd
 

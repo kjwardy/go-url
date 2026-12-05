@@ -25,6 +25,8 @@ docker run -d \
   postgres:17
 ```
 
+Allow PostgreSQL to finish initializing before starting the app (check `docker logs go-url-postgres` or run `docker exec go-url-postgres pg_isready -U go_url -d go`). The app exits if it cannot initialize its database; the restart policy retries it.
+
 Run the app, replacing the image tag with the release you intend to deploy and setting the public hostname and URL:
 
 ```sh
@@ -53,7 +55,7 @@ The application port is bound to host loopback so it is not directly exposed pub
 
 ## Persistence, backups, and upgrades
 
-The named `go-url-postgres` volume persists database files when the database container is replaced. Back up PostgreSQL using a database-aware backup procedure and test restores; a Docker volume is not itself a backup. Keep the volume and database credentials when replacing the app container.
+The named `go-url-postgres` volume persists database files when the database container is replaced. Back up PostgreSQL using a database-aware backup procedure and test restores; a Docker volume is not itself a backup. Keep the volume and database credentials when replacing the app container. PostgreSQL's initialization environment variables apply only to an empty data directory; changing `POSTGRES_PASSWORD` on an existing volume does not rotate the database password.
 
 To upgrade, review the release notes, back up PostgreSQL, pull a specific tested image tag, then replace only the app container:
 
@@ -68,6 +70,6 @@ Do not use a floating `latest` tag for a controlled production rollout. Upgrade 
 
 ## Health and logs
 
-The application exposes `GET /health` on its HTTP listener and returns HTTP 200 after startup. For container health monitoring, use a small HTTP probe image or an external monitor; the application image does not include `curl` or `wget`. This endpoint checks that the HTTP handler responds, not ongoing database health.
+The application exposes `GET /health` on its HTTP listener and returns HTTP 200 after startup. Use an HTTP probe or external monitor to check it. This endpoint checks that the HTTP handler responds, not ongoing database health.
 
 View logs with `docker logs -f go-url` and `docker logs -f go-url-postgres`. Configure log rotation or a logging driver appropriate for the host; see [container log rotation](../../README.md#container-log-rotation).
