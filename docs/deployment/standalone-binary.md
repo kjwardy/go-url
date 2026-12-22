@@ -67,7 +67,7 @@ sudo chmod 0640 /etc/go-url/go-url.env
 Unlike the container entrypoint, the standalone binary does not write frontend settings from its environment. The build's `public/config.js` defaults to an empty configuration. To enable frontend Sentry or set its reported version, configure that file during deployment, for example:
 
 ```js
-window.appConfig = {"SENTRY_FRONTEND_DSN":"https://public-key@sentry.example.com/1","SERVICE_VERSION":"v1.5.0"};
+window.appConfig = {"SENTRY_FRONTEND_DSN":"https://public-key@sentry.example.com/1","SERVICE_VERSION":"v1.6.0"};
 ```
 
 This file is served to browsers: do not put secrets in it. Set `SENTRY_API_DSN` and `SERVICE_VERSION` in the service environment separately for the API.

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
 ### Added
 
 - Opt-in OpenTelemetry tracing for HTTP requests and PostgreSQL operations, exported over OTLP/HTTP with W3C trace-context propagation and trace/span IDs in logs
