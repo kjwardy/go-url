@@ -1,6 +1,6 @@
 # Kubernetes
 
-This example deploys one go-url replica behind an Ingress and connects it to an externally managed PostgreSQL service. Use a private, reachable database endpoint with backups and network access restricted to the cluster. The application image does not include PostgreSQL, and the example intentionally does not deploy a database inside Kubernetes.
+This example deploys one go-url replica behind an Ingress and connects it to an externally managed PostgreSQL service. Use a private, reachable database endpoint with backups and network access restricted to the cluster. The application image does not include PostgreSQL, and the example intentionally does not deploy a database inside Kubernetes. See the [database connectivity notes](README.md#configuration) for schema permissions and the lack of native PostgreSQL TLS configuration.
 
 Replace `go.example.com`, the image tag, the database endpoint, and the TLS secret name with values for your cluster. The Ingress example assumes an installed Ingress controller that recognizes `ingressClassName: nginx`; adjust the class and annotations for your controller. The controller must have a TLS certificate provisioned in the named Kubernetes Secret.
 

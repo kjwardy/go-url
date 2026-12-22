@@ -31,13 +31,15 @@ For production deployment options and examples, see the [deployment guides](docs
 **Start Postgres**
 
 ```sh
-docker run -d -P --name db --log-driver=json-file --log-opt max-size=10m --log-opt max-file=3 -e POSTGRES_PASSWORD=password -e POSTGRES_DB=go -e POSTGRES_ADDR=db:5432 postgres:17
+docker run -d --name db --log-driver=json-file --log-opt max-size=10m --log-opt max-file=3 -e POSTGRES_PASSWORD=password -e POSTGRES_DB=go postgres:17
 ```
 
 **Start App**
 
+Wait for Postgres to finish starting before launching the app.
+
 ```sh
-docker run -p 1323:1323 --log-driver=json-file --log-opt max-size=10m --log-opt max-file=3 -e HOSTS=localhost -e APP_URI=http://localhost:1323 -e JSON_LOGS=true --link db kjwardy/go-url
+docker run -p 1323:1323 --log-driver=json-file --log-opt max-size=10m --log-opt max-file=3 -e HOSTS=localhost -e APP_URI=http://localhost:1323 -e POSTGRES_ADDR=db:5432 -e JSON_LOGS=true --link db kjwardy/go-url
 ```
 
 Alteratively use the docker-compose file and run:
