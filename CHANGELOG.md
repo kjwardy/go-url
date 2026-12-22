@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in OpenTelemetry tracing for HTTP requests and PostgreSQL operations, exported over OTLP/HTTP with W3C trace-context propagation and trace/span IDs in logs
+
+### Changed
+
+- Clarified deployment guidance for PostgreSQL permissions and transport security, credential rotation, forwarded client IP sanitization, Docker startup, and standalone frontend configuration
+
 ## [1.5.0] - 2026-11-28
 
 ### Added
