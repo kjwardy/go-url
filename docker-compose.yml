@@ -16,6 +16,9 @@ services:
       - HOSTS=go,localhost
       - APP_URI=http://localhost:8080
       - DEBUG=false
+      - OTEL_TRACES_EXPORTER=${OTEL_TRACES_EXPORTER:-none}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-go-url-api}
     restart: on-failure
     logging:
       driver: json-file

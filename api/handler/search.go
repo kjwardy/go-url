@@ -17,7 +17,7 @@ const (
 // Search finds urls that are similar to the search query param q
 func (h *Handler) Search(c echo.Context) error {
 	query := strings.ToLower(c.QueryParam("q"))
-	u, err := urlModel.Search(query, defaultLimit)
+	u, err := urlModel.Search(c.Request().Context(), query, defaultLimit)
 	if err != nil {
 		return err
 	}
@@ -29,7 +29,7 @@ func (h *Handler) Search(c echo.Context) error {
 // Format ["searchterm", [array of suggestoins]]
 func (h *Handler) SearchSuggestions(c echo.Context) error {
 	query := strings.ToLower(c.QueryParam("q"))
-	u, err := urlModel.Search(query, defaultLimit)
+	u, err := urlModel.Search(c.Request().Context(), query, defaultLimit)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (h *Handler) History(c echo.Context) error {
 	if !valid {
 		return echo.NewHTTPError(http.StatusBadRequest, "limit must be 25, 50, or 100")
 	}
-	queries, err := urlQueryModel.GetRecent(limit)
+	queries, err := urlQueryModel.GetRecent(c.Request().Context(), limit)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (h *Handler) Metrics(c echo.Context) error {
 	if timezone == "" {
 		timezone = "UTC"
 	}
-	metrics, err := urlQueryModel.GetMetrics(timezone)
+	metrics, err := urlQueryModel.GetMetrics(c.Request().Context(), timezone)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func historyLimit(value string) (int, bool) {
 // Popular finds URLs with the most views
 func (h *Handler) Popular(c echo.Context) error {
 	limit := 100
-	u, err := urlModel.GetMostPopular(limit)
+	u, err := urlModel.GetMostPopular(c.Request().Context(), limit)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (h *Handler) Popular(c echo.Context) error {
 // MostWanted returns the most frequently unresolved queries
 func (h *Handler) MostWanted(c echo.Context) error {
 	limit := 10
-	queries, err := invalidQueryModel.GetMostWanted(limit)
+	queries, err := invalidQueryModel.GetMostWanted(c.Request().Context(), limit)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (h *Handler) MostWanted(c echo.Context) error {
 // GetURL finds an exact matching url if it exists
 func (h *Handler) GetURL(c echo.Context) error {
 	key := strings.ToLower(c.Param("key"))
-	u, err := urlModel.Find(key)
+	u, err := urlModel.Find(c.Request().Context(), key)
 	if err != nil {
 		return err
 	}

@@ -119,7 +119,7 @@ func (h *Handler) logSlackCommand(c echo.Context, level, message, result, errorT
 	if errorType != "" {
 		fields["error.type"] = errorType
 	}
-	h.Logger.Event(level, message, "slack.command", result, fields)
+	h.Logger.EventWithContext(c.Request().Context(), level, message, "slack.command", result, fields)
 }
 
 // SlackCommand responds to slack go command
@@ -155,7 +155,7 @@ func (h *Handler) SlackCommand(c echo.Context) error {
 		return c.JSON(http.StatusOK, response)
 	}
 	appURI := config.GetConfig().AppURI
-	urls, err := urlModel.GetUrlsFromKeys([]string{key})
+	urls, err := urlModel.GetUrlsFromKeys(c.Request().Context(), []string{key})
 	if err != nil {
 		h.logSlackCommand(c, "ERROR", "Slack command URL lookup failed", "failure", "database_error")
 		response.Text = fmt.Sprintf("The URL key you provided was not found. Why not add it? %s/go/%s", appURI, key)

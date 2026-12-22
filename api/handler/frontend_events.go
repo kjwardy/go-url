@@ -170,7 +170,7 @@ func (h *Handler) ReportFrontendEvent(c echo.Context) error {
 			}
 		}
 	}
-	h.Logger.Event(level, message, action, outcome, attributes)
+	h.Logger.EventWithContext(c.Request().Context(), level, message, action, outcome, attributes)
 	return c.NoContent(http.StatusAccepted)
 }
 

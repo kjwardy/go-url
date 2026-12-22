@@ -354,6 +354,6 @@ func isLDAPInvalidCredentials(err error) bool {
 
 func (p *LDAPProvider) failure(c echo.Context, errorType string) {
 	if p.logger != nil {
-		p.logger.AuthenticationFailure(logging.RequestID(c), p.Name(), errorType, requestSourceIP(c))
+		p.logger.AuthenticationFailure(c.Request().Context(), logging.RequestID(c), p.Name(), errorType, requestSourceIP(c))
 	}
 }
