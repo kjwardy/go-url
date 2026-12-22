@@ -18,6 +18,7 @@ import (
 	"github.com/kjwardy/go-url/api/config"
 	"github.com/kjwardy/go-url/api/db"
 	"github.com/kjwardy/go-url/api/logging"
+	"github.com/kjwardy/go-url/api/telemetry"
 	"github.com/labstack/echo"
 	"github.com/labstack/echo/middleware"
 )
@@ -41,6 +42,28 @@ func main() {
 		os.Exit(1)
 	}
 	appConfig := config.GetConfig()
+	shutdownOTel, err := telemetry.Init(context.Background(), telemetry.Config{
+		Exporter:           os.Getenv("OTEL_TRACES_EXPORTER"),
+		ServiceVersion:     appConfig.ServiceVersion,
+		ServiceEnvironment: appConfig.ServiceEnvironment,
+	})
+	if err != nil {
+		logger.Event("ERROR", "OpenTelemetry initialization failed", "application.startup", "failure", map[string]interface{}{
+			"application.component": "telemetry",
+			"error.type":            "telemetry_initialization_error",
+		})
+		os.Exit(1)
+	}
+	flushOTel := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := shutdownOTel(ctx); err != nil {
+			logger.Event("ERROR", "OpenTelemetry shutdown failed", "application.shutdown", "failure", map[string]interface{}{
+				"application.component": "telemetry",
+				"error.type":            "telemetry_shutdown_error",
+			})
+		}
+	}
 
 	if appConfig.SentryDSN != "" {
 		if err := sentry.Init(sentry.ClientOptions{
@@ -54,6 +77,7 @@ func main() {
 	}
 
 	e.Pre(middleware.RemoveTrailingSlash())
+	e.Use(telemetry.Middleware())
 	e.Use(logger.Middleware())
 	e.Use(recoverWithLogger(logger))
 
@@ -67,6 +91,7 @@ func main() {
 			"application.component": "database",
 			"error.type":            "database_initialization_error",
 		})
+		flushOTel()
 		os.Exit(1)
 	}
 	if err := app.Init(e, logger); err != nil {
@@ -74,6 +99,7 @@ func main() {
 			"application.component": "routes",
 			"error.type":            "application_initialization_error",
 		})
+		flushOTel()
 		os.Exit(1)
 	}
 
@@ -84,6 +110,7 @@ func main() {
 			"server.port":           appConfig.Port,
 			"error.type":            "server_listen_error",
 		})
+		flushOTel()
 		os.Exit(1)
 	}
 	logger.Event("INFO", "Application started", "application.startup", "success", map[string]interface{}{
@@ -105,6 +132,7 @@ func main() {
 		logger.Event("ERROR", "HTTP server stopped unexpectedly", "application.shutdown", "failure", map[string]interface{}{
 			"error.type": "server_error",
 		})
+		flushOTel()
 		os.Exit(1)
 	}
 
@@ -115,9 +143,11 @@ func main() {
 		logger.Event("ERROR", "Application shutdown failed", "application.shutdown", "failure", map[string]interface{}{
 			"error.type": "graceful_shutdown_error",
 		})
+		flushOTel()
 		os.Exit(1)
 	}
 	logger.Event("INFO", "Application stopped", "application.shutdown", "success", nil)
+	flushOTel()
 }
 
 func recoverWithLogger(logger *logging.Logger) echo.MiddlewareFunc {

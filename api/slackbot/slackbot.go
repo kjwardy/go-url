@@ -1,6 +1,7 @@
 package slackbot
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -109,7 +110,7 @@ func (s *SlackBot) Init() {
 				}
 				// Edit message if previous one exists
 				if oldKey != "" {
-					urls, err := urlModel.GetUrlsFromKeys([]string{oldKey})
+					urls, err := urlModel.GetUrlsFromKeys(context.Background(), []string{oldKey})
 					if err != nil {
 						s.logTask("slackbot_lookup_old_key", "Slack bot URL lookup failed", err)
 						break
@@ -129,7 +130,7 @@ func (s *SlackBot) Init() {
 				break
 			}
 
-			urls, err := urlModel.GetUrlsFromKeys([]string{key})
+			urls, err := urlModel.GetUrlsFromKeys(context.Background(), []string{key})
 			if err != nil {
 				s.logTask("slackbot_lookup_url", "Slack bot URL lookup failed", err)
 				break
@@ -145,7 +146,7 @@ func (s *SlackBot) Init() {
 
 			extraText := url.URL
 			if url.URL == "" {
-				aliasUrls, err := urlModel.GetUrlsFromKeys(url.Alias)
+				aliasUrls, err := urlModel.GetUrlsFromKeys(context.Background(), url.Alias)
 				if err != nil {
 					s.logTask("slackbot_lookup_aliases", "Slack bot alias lookup failed", err)
 					break

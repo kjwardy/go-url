@@ -28,6 +28,9 @@ At minimum, configure `HOSTS` with the public hostname(s) and `APP_URI` with the
 | `JSON_LOGS` | Emits structured API logs to stdout; defaults to `false`. |
 | `SERVICE_VERSION` | Version included in structured logs; container images set this automatically. |
 | `SERVICE_ENVIRONMENT` | Deployment environment included in structured logs. |
+| `OTEL_TRACES_EXPORTER` | Set to `otlp` to export traces; defaults to `none`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector endpoint; defaults to `http://localhost:4318` when exporting traces. |
+| `OTEL_SERVICE_NAME` | Optional OpenTelemetry service-name override; defaults to `go-url-api`. |
 | `SENTRY_API_DSN` | Optional Sentry DSN for the API. |
 | `SENTRY_FRONTEND_DSN` | Optional Sentry DSN for the frontend, written to `public/config.js` by the container entrypoint. |
 

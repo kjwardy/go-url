@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -12,7 +13,7 @@ import (
 func TestBackgroundTaskFailureIsStructuredAndSanitized(t *testing.T) {
 	var output bytes.Buffer
 	h := &Handler{Logger: logging.New(logging.Config{JSON: true, Output: &output})}
-	h.logBackgroundResult("record_successful_queries", errors.New("database password=secret"))
+	h.logBackgroundResult(context.Background(), "record_successful_queries", errors.New("database password=secret"))
 
 	var entry map[string]interface{}
 	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &entry); err != nil {

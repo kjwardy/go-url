@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -70,6 +72,8 @@ type AuditEvent struct {
 	Action    AuditAction
 	Outcome   AuditOutcome
 	RequestID string
+	TraceID   string
+	SpanID    string
 	SourceIP  string
 	Provider  string
 	Username  string
@@ -108,9 +112,10 @@ func (l *Logger) Middleware() echo.MiddlewareFunc {
 				c.Error(err)
 			}
 			duration := time.Since(start)
-			l.queryLogs(c, requestID, duration)
+			traceID, spanID := TraceIDs(c.Request().Context())
+			l.queryLogs(c, requestID, duration, traceID, spanID)
 			if !skipRequest(c.Request().URL.Path) {
-				l.request(c, requestID, duration, err)
+				l.request(c, requestID, duration, err, traceID, spanID)
 			}
 			return nil
 		}
@@ -122,11 +127,22 @@ func RequestID(c echo.Context) string {
 	return requestID
 }
 
-func (l *Logger) AuthenticationFailure(requestID, provider, errorType, sourceIP string) {
+func TraceIDs(ctx context.Context) (string, string) {
+	spanContext := trace.SpanContextFromContext(ctx)
+	if !spanContext.IsValid() {
+		return "", ""
+	}
+	return spanContext.TraceID().String(), spanContext.SpanID().String()
+}
+
+func (l *Logger) AuthenticationFailure(ctx context.Context, requestID, provider, errorType, sourceIP string) {
+	traceID, spanID := TraceIDs(ctx)
 	l.Audit(AuditEvent{
 		Action:    AuditAuthenticationFailure,
 		Outcome:   AuditFailure,
 		RequestID: requestID,
+		TraceID:   traceID,
+		SpanID:    spanID,
 		SourceIP:  sourceIP,
 		Provider:  provider,
 		ErrorType: errorType,
@@ -157,6 +173,12 @@ func (l *Logger) Audit(event AuditEvent) {
 	fields["event.outcome"] = string(event.Outcome)
 	if event.RequestID != "" {
 		fields["http.request.id"] = event.RequestID
+	}
+	if event.TraceID != "" {
+		fields["trace.id"] = event.TraceID
+	}
+	if event.SpanID != "" {
+		fields["span.id"] = event.SpanID
 	}
 	if event.SourceIP != "" {
 		fields["source.ip"] = event.SourceIP
@@ -199,11 +221,23 @@ func auditDescriptor(action AuditAction) (string, []string, []string) {
 }
 
 func (l *Logger) Event(level, message, action, result string, attributes map[string]interface{}) {
+	l.event(context.Background(), level, message, action, result, attributes)
+}
+
+func (l *Logger) EventWithContext(ctx context.Context, level, message, action, result string, attributes map[string]interface{}) {
+	l.event(ctx, level, message, action, result, attributes)
+}
+
+func (l *Logger) event(ctx context.Context, level, message, action, result string, attributes map[string]interface{}) {
 	fields := l.base(level, message, action, time.Now().UTC())
 	fields["event.outcome"] = result
+	if traceID, spanID := TraceIDs(ctx); traceID != "" {
+		fields["trace.id"] = traceID
+		fields["span.id"] = spanID
+	}
 	for key, value := range attributes {
 		switch key {
-		case "@timestamp", "ecs.version", "log.level", "message", "event.action", "event.kind", "event.dataset", "event.outcome", "service.name", "service.version", "service.environment":
+		case "@timestamp", "ecs.version", "log.level", "message", "event.action", "event.kind", "event.dataset", "event.outcome", "service.name", "service.version", "service.environment", "trace.id", "span.id":
 			continue
 		default:
 			fields[key] = value
@@ -223,14 +257,14 @@ func (l *Logger) QueueQuery(c echo.Context, key string, successful bool, sourceI
 	c.Set(queryLogsContextKey, events)
 }
 
-func (l *Logger) queryLogs(c echo.Context, requestID string, duration time.Duration) {
+func (l *Logger) queryLogs(c echo.Context, requestID string, duration time.Duration, traceID, spanID string) {
 	events, _ := c.Get(queryLogsContextKey).([]queryLog)
 	for _, event := range events {
-		l.query(c.Response().Status, requestID, event, duration)
+		l.query(c.Response().Status, requestID, event, duration, traceID, spanID)
 	}
 }
 
-func (l *Logger) query(status int, requestID string, event queryLog, duration time.Duration) {
+func (l *Logger) query(status int, requestID string, event queryLog, duration time.Duration, traceID, spanID string) {
 	// Set message and outcome based on resolution result
 	message := "URL query unresolved"
 	if event.successful {
@@ -241,6 +275,10 @@ func (l *Logger) query(status int, requestID string, event queryLog, duration ti
 	fields["event.type"] = []string{"access"}
 	fields["event.outcome"] = outcome(event.successful)
 	fields["http.request.id"] = requestID
+	if traceID != "" {
+		fields["trace.id"] = traceID
+		fields["span.id"] = spanID
+	}
 	fields["http.response.status_code"] = status
 	fields["event.duration"] = duration.Nanoseconds()
 	fields["go_url.query.key"] = event.key
@@ -254,7 +292,7 @@ func (l *Logger) query(status int, requestID string, event queryLog, duration ti
 	l.write(fields)
 }
 
-func (l *Logger) request(c echo.Context, requestID string, duration time.Duration, err error) {
+func (l *Logger) request(c echo.Context, requestID string, duration time.Duration, err error, traceID, spanID string) {
 	// Determine log level and outcome from HTTP status
 	status := c.Response().Status
 	level := "INFO"
@@ -269,6 +307,10 @@ func (l *Logger) request(c echo.Context, requestID string, duration time.Duratio
 	fields["event.outcome"] = outcome(status < http.StatusBadRequest)
 	fields["event.duration"] = duration.Nanoseconds()
 	fields["http.request.id"] = requestID
+	if traceID != "" {
+		fields["trace.id"] = traceID
+		fields["span.id"] = spanID
+	}
 	fields["http.request.method"] = c.Request().Method
 	fields["http.route"] = route(c)
 	fields["http.response.status_code"] = status
@@ -311,7 +353,7 @@ func (l *Logger) write(fields map[string]interface{}) {
 	}
 	_, _ = fmt.Fprintf(l.output, "%s %s %s", fields["@timestamp"], fields["log.level"], fields["message"])
 	// Append relevant fields in key=value format
-	for _, key := range []string{"event.action", "event.category", "event.type", "event.outcome", "auth.provider", "http.request.id", "http.request.method", "http.route", "http.response.status_code", "event.duration", "source.ip", "user.name", "go_url.query.key", "go_url.query.successful", "database.system", "database.operation", "slack.operation", "background.task", "application.component", "server.port", "error.type", "error.message"} {
+	for _, key := range []string{"event.action", "event.category", "event.type", "event.outcome", "auth.provider", "http.request.id", "trace.id", "span.id", "http.request.method", "http.route", "http.response.status_code", "event.duration", "source.ip", "user.name", "go_url.query.key", "go_url.query.successful", "database.system", "database.operation", "slack.operation", "background.task", "application.component", "server.port", "error.type", "error.message"} {
 		if value, ok := fields[key]; ok {
 			_, _ = fmt.Fprintf(l.output, " %s=%v", humanKey(key), value)
 		}
@@ -333,6 +375,10 @@ func humanKey(key string) string {
 	switch key {
 	case "http.request.id":
 		return "request_id"
+	case "trace.id":
+		return "trace_id"
+	case "span.id":
+		return "span_id"
 	case "http.request.method":
 		return "method"
 	case "http.response.status_code":

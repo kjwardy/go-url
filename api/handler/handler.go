@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"regexp"
 
 	"github.com/kjwardy/go-url/api/handler/auth"
@@ -23,11 +24,11 @@ var (
 	validateKeyPathRegexp = regexp.MustCompile("^[\\w-]+( +[\\w-]+)*(\\/[\\w-]+( +[\\w-]+)*)*$")
 )
 
-func (h *Handler) logBackgroundResult(task string, err error) {
+func (h *Handler) logBackgroundResult(ctx context.Context, task string, err error) {
 	if err == nil || h.Logger == nil {
 		return
 	}
-	h.Logger.Event("ERROR", "Background task failed", "background.task", "failure", map[string]interface{}{
+	h.Logger.EventWithContext(ctx, "ERROR", "Background task failed", "background.task", "failure", map[string]interface{}{
 		"background.task": task,
 		"error.type":      "database_error",
 	})

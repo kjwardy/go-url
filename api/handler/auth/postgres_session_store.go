@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/securecookie"
 	"github.com/gorilla/sessions"
 	"github.com/kjwardy/go-url/api/config"
+	"github.com/kjwardy/go-url/api/telemetry"
 )
 
 var errSessionNotFound = errors.New("session not found")
@@ -30,46 +31,72 @@ type postgresSessionRepository struct {
 }
 
 func (r postgresSessionRepository) load(ctx context.Context, id string) ([]byte, error) {
-	var record struct {
-		Data []byte
+	type sessionData struct {
+		data  []byte
+		found bool
 	}
-	_, err := r.database.WithContext(ctx).QueryOne(
-		&record,
-		"SELECT data FROM go_url_sessions WHERE id = ? AND expires_at > now()",
-		id,
-	)
-	if errors.Is(err, pg.ErrNoRows) {
-		return nil, errSessionNotFound
-	}
+	loaded, err := telemetry.DatabaseOperation(ctx, "postgresql SELECT go_url_sessions", "SELECT", func(ctx context.Context) (sessionData, error) {
+		var record struct {
+			Data []byte
+		}
+		_, err := r.database.WithContext(ctx).QueryOne(
+			&record,
+			"SELECT data FROM go_url_sessions WHERE id = ? AND expires_at > now()",
+		)
+		if errors.Is(err, pg.ErrNoRows) {
+			return sessionData{}, nil
+		}
+		if err != nil {
+			return sessionData{}, err
+		}
+		return sessionData{data: record.Data, found: true}, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return record.Data, nil
+	if !loaded.found {
+		return nil, errSessionNotFound
+	}
+	return loaded.data, nil
 }
 
 func (r postgresSessionRepository) save(ctx context.Context, id string, data []byte, expiresAt time.Time) error {
-	database := r.database.WithContext(ctx)
-	if _, err := database.Exec("DELETE FROM go_url_sessions WHERE expires_at <= now()"); err != nil {
+	if err := sessionDatabaseOperation(ctx, "postgresql DELETE expired_go_url_sessions", "DELETE", func(ctx context.Context) error {
+		_, err := r.database.WithContext(ctx).Exec("DELETE FROM go_url_sessions WHERE expires_at <= now()")
+		return err
+	}); err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
 	}
-	_, err := database.Exec(`
-		INSERT INTO go_url_sessions (id, data, expires_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT (id) DO UPDATE
-		SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at
-	`, id, data, expiresAt)
-	if err != nil {
+	if err := sessionDatabaseOperation(ctx, "postgresql INSERT go_url_sessions", "INSERT", func(ctx context.Context) error {
+		_, err := r.database.WithContext(ctx).Exec(`
+			INSERT INTO go_url_sessions (id, data, expires_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT (id) DO UPDATE
+			SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at
+		`, id, data, expiresAt)
+		return err
+	}); err != nil {
 		return fmt.Errorf("save session: %w", err)
 	}
 	return nil
 }
 
 func (r postgresSessionRepository) delete(ctx context.Context, id string) error {
-	_, err := r.database.WithContext(ctx).Exec("DELETE FROM go_url_sessions WHERE id = ?", id)
+	err := sessionDatabaseOperation(ctx, "postgresql DELETE go_url_sessions", "DELETE", func(ctx context.Context) error {
+		_, err := r.database.WithContext(ctx).Exec("DELETE FROM go_url_sessions WHERE id = ?", id)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return nil
+}
+
+func sessionDatabaseOperation(ctx context.Context, name, operation string, run func(context.Context) error) error {
+	_, err := telemetry.DatabaseOperation(ctx, name, operation, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, run(ctx)
+	})
+	return err
 }
 
 type postgresSessionStore struct {

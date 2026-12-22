@@ -1,12 +1,14 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/go-pg/pg"
 	"github.com/kjwardy/go-url/api/db"
+	"github.com/kjwardy/go-url/api/telemetry"
 )
 
 // URL model
@@ -51,71 +53,84 @@ type DailyURLQueryMetrics struct {
 }
 
 // Find returns matching URL
-func (u *URL) Find(key string) (*URL, error) {
-	url := new(URL)
-	err := db.GetDB().Model(url).Where("key = ?", key).First()
-	if err == pg.ErrNoRows {
-		return nil, nil
-	}
-	return url, err
+func (u *URL) Find(ctx context.Context, key string) (*URL, error) {
+	return telemetry.DatabaseOperation(ctx, "postgresql SELECT urls", "SELECT", func(ctx context.Context) (*URL, error) {
+		url := new(URL)
+		err := db.GetDB().WithContext(ctx).Model(url).Where("key = ?", key).First()
+		if err == pg.ErrNoRows {
+			return nil, nil
+		}
+		return url, err
+	})
 }
 
 // Update sets the new url and alias fields in the db
-func (u *URL) Update() error {
+func (u *URL) Update(ctx context.Context) error {
 	url := URL{
 		Key:   u.Key,
 		URL:   u.URL,
 		Alias: u.Alias,
 	}
-	_, err := db.GetDB().Model(&url).Column("url", "alias").WherePK().Update()
-	return err
-}
-
-// Save adds a new url to the db
-func (u *URL) Save() error {
-	return db.GetDB().RunInTransaction(func(tx *pg.Tx) error {
-		if err := tx.Insert(u); err != nil {
-			return err
-		}
-		_, err := tx.Model(&InvalidQuery{}).Where("query = ?", u.Key).Delete()
+	return databaseOperation(ctx, "postgresql UPDATE urls", "UPDATE", func(ctx context.Context) error {
+		_, err := db.GetDB().WithContext(ctx).Model(&url).Column("url", "alias").WherePK().Update()
 		return err
 	})
 }
 
+// Save adds a new url to the db
+func (u *URL) Save(ctx context.Context) error {
+	return databaseOperation(ctx, "postgresql transaction url.save", "transaction", func(ctx context.Context) error {
+		return db.GetDB().WithContext(ctx).RunInTransaction(func(tx *pg.Tx) error {
+			if err := tx.Insert(u); err != nil {
+				return err
+			}
+			_, err := tx.Model(&InvalidQuery{}).Where("query = ?", u.Key).Delete()
+			return err
+		})
+	})
+}
+
 // Delete removes a url from the db
-func (u *URL) Delete() error {
-	_, err := db.GetDB().Model(u).WherePK().Delete()
-	return err
+func (u *URL) Delete(ctx context.Context) error {
+	return databaseOperation(ctx, "postgresql DELETE urls", "DELETE", func(ctx context.Context) error {
+		_, err := db.GetDB().WithContext(ctx).Model(u).WherePK().Delete()
+		return err
+	})
 }
 
 // IncrementViewCount increments view counts and records timestamped queries
-func (u *URL) IncrementViewCount(keys []string) error {
+func (u *URL) IncrementViewCount(ctx context.Context, keys []string) error {
 	queries := newURLQueries(keys, time.Now().UTC(), true)
 	queryKeys := make([]string, len(queries))
 	for i, query := range queries {
 		queryKeys[i] = query.URLKey
 	}
 
-	err := db.GetDB().RunInTransaction(func(tx *pg.Tx) error {
-		if _, err := tx.Model(&URL{}).WhereIn("key IN (?)", pg.In(queryKeys)).Set("views = views + 1").Update(); err != nil {
-			return err
-		}
-		return tx.Insert(&queries)
+	err := databaseOperation(ctx, "postgresql transaction url.increment_view_count", "transaction", func(ctx context.Context) error {
+		return db.GetDB().WithContext(ctx).RunInTransaction(func(tx *pg.Tx) error {
+			if _, err := tx.Model(&URL{}).WhereIn("key IN (?)", pg.In(queryKeys)).Set("views = views + 1").Update(); err != nil {
+				return err
+			}
+			return tx.Insert(&queries)
+		})
 	})
 	return err
 }
 
 // GetRecent returns the most recent URL queries
-func (u *URLQuery) GetRecent(limit int) ([]*URLQuery, error) {
-	queries := []*URLQuery{}
-	err := db.GetDB().Model(&queries).Order("queried_at DESC").Limit(limit).Select()
-	return queries, err
+func (u *URLQuery) GetRecent(ctx context.Context, limit int) ([]*URLQuery, error) {
+	return telemetry.DatabaseOperation(ctx, "postgresql SELECT url_queries", "SELECT", func(ctx context.Context) ([]*URLQuery, error) {
+		queries := []*URLQuery{}
+		err := db.GetDB().WithContext(ctx).Model(&queries).Order("queried_at DESC").Limit(limit).Select()
+		return queries, err
+	})
 }
 
 // GetMetrics returns aggregate URL query counts
-func (u *URLQuery) GetMetrics(timezone string) (*URLQueryMetrics, error) {
+func (u *URLQuery) GetMetrics(ctx context.Context, timezone string) (*URLQueryMetrics, error) {
 	metrics := new(URLQueryMetrics)
-	_, err := db.GetDB().QueryOne(metrics, `
+	err := databaseOperation(ctx, "postgresql SELECT url_query_metrics", "SELECT", func(ctx context.Context) error {
+		_, err := db.GetDB().WithContext(ctx).QueryOne(metrics, `
 		WITH bounds AS (
 			SELECT (
 				DATE_TRUNC('day', CURRENT_TIMESTAMP AT TIME ZONE ?) - INTERVAL '6 days'
@@ -146,11 +161,14 @@ func (u *URLQuery) GetMetrics(timezone string) (*URLQueryMetrics, error) {
 			) AS success_percentage_last_seven_days
 		FROM url_queries
 		CROSS JOIN bounds
-	`, timezone, timezone)
+		`, timezone, timezone)
+		return err
+	})
 	if err != nil {
 		return metrics, err
 	}
-	_, err = db.GetDB().Query(&metrics.DailyQueries, `
+	err = databaseOperation(ctx, "postgresql SELECT daily_url_query_metrics", "SELECT", func(ctx context.Context) error {
+		_, err := db.GetDB().WithContext(ctx).Query(&metrics.DailyQueries, `
 		SELECT
 			TO_CHAR(days.day, 'YYYY-MM-DD') AS date,
 			COUNT(q.id) FILTER (WHERE q.successful) AS successful,
@@ -166,25 +184,36 @@ func (u *URLQuery) GetMetrics(timezone string) (*URLQueryMetrics, error) {
 			AND q.queried_at < ((days.day + INTERVAL '1 day') AT TIME ZONE ?)
 		GROUP BY days.day
 		ORDER BY days.day
-	`, timezone, timezone, timezone, timezone)
+		`, timezone, timezone, timezone, timezone)
+		return err
+	})
 	return metrics, err
 }
 
 // IncrementInvalidViewCount tracks unresolved queries and records their history
-func (u *URLQuery) IncrementInvalidViewCount(keys []string) error {
+func (u *URLQuery) IncrementInvalidViewCount(ctx context.Context, keys []string) error {
 	queries := newURLQueries(keys, time.Now().UTC(), false)
-	err := db.GetDB().RunInTransaction(func(tx *pg.Tx) error {
-		for _, query := range queries {
-			_, err := tx.Exec(`
+	err := databaseOperation(ctx, "postgresql transaction url.increment_invalid_view_count", "transaction", func(ctx context.Context) error {
+		return db.GetDB().WithContext(ctx).RunInTransaction(func(tx *pg.Tx) error {
+			for _, query := range queries {
+				_, err := tx.Exec(`
 				INSERT INTO invalid_queries (query, views) VALUES (?, 1)
 				ON CONFLICT (query) DO UPDATE
 				SET views = invalid_queries.views + 1
-			`, query.URLKey)
-			if err != nil {
-				return err
+				`, query.URLKey)
+				if err != nil {
+					return err
+				}
 			}
-		}
-		return tx.Insert(&queries)
+			return tx.Insert(&queries)
+		})
+	})
+	return err
+}
+
+func databaseOperation(ctx context.Context, spanName, operation string, run func(context.Context) error) error {
+	_, err := telemetry.DatabaseOperation(ctx, spanName, operation, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, run(ctx)
 	})
 	return err
 }
@@ -204,7 +233,7 @@ func newURLQueries(keys []string, queriedAt time.Time, successful bool) []URLQue
 }
 
 // GetUrlsFromKeys returns all the db records that match the keys
-func (u *URL) GetUrlsFromKeys(keys []string) ([]*URL, error) {
+func (u *URL) GetUrlsFromKeys(ctx context.Context, keys []string) ([]*URL, error) {
 	urls := []*URL{}
 	params := make(map[string][]string)
 	actualKeys := make([]string, len(keys))
@@ -214,7 +243,9 @@ func (u *URL) GetUrlsFromKeys(keys []string) ([]*URL, error) {
 		params[actualKey] = remaining
 		actualKeys = append(actualKeys, actualKey)
 	}
-	err := db.GetDB().Model(&urls).WhereIn("key in (?)", pg.In(actualKeys)).Select()
+	err := databaseOperation(ctx, "postgresql SELECT urls", "SELECT", func(ctx context.Context) error {
+		return db.GetDB().WithContext(ctx).Model(&urls).WhereIn("key in (?)", pg.In(actualKeys)).Select()
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -236,23 +267,28 @@ func (u *URL) GetUrlsFromKeys(keys []string) ([]*URL, error) {
 }
 
 // Search returns all the db records that match the keys
-func (u *URL) Search(query string, limit int) ([]*URL, error) {
-	urls := []*URL{}
-	err := db.GetDB().Model(&urls).Where("key LIKE ?", fmt.Sprintf("%%%s%%", query)).WhereOr("url LIKE ?", fmt.Sprintf("%%%s%%", query)).Limit(limit).Select()
-	return urls, err
+func (u *URL) Search(ctx context.Context, query string, limit int) ([]*URL, error) {
+	return telemetry.DatabaseOperation(ctx, "postgresql SELECT urls", "SELECT", func(ctx context.Context) ([]*URL, error) {
+		urls := []*URL{}
+		err := db.GetDB().WithContext(ctx).Model(&urls).Where("key LIKE ?", fmt.Sprintf("%%%s%%", query)).WhereOr("url LIKE ?", fmt.Sprintf("%%%s%%", query)).Limit(limit).Select()
+		return urls, err
+	})
 }
 
 // GetMostPopular gets the urls sorted by views
-func (u *URL) GetMostPopular(limit int) ([]*URL, error) {
-	urls := []*URL{}
-	err := db.GetDB().Model(&urls).Order("views DESC").Limit(limit).Select()
-	return urls, err
+func (u *URL) GetMostPopular(ctx context.Context, limit int) ([]*URL, error) {
+	return telemetry.DatabaseOperation(ctx, "postgresql SELECT popular_urls", "SELECT", func(ctx context.Context) ([]*URL, error) {
+		urls := []*URL{}
+		err := db.GetDB().WithContext(ctx).Model(&urls).Order("views DESC").Limit(limit).Select()
+		return urls, err
+	})
 }
 
 // GetMostWanted gets the most frequently unresolved queries sorted by views
-func (u *InvalidQuery) GetMostWanted(limit int) ([]*InvalidQuery, error) {
-	queries := []*InvalidQuery{}
-	_, err := db.GetDB().Query(&queries, `
+func (u *InvalidQuery) GetMostWanted(ctx context.Context, limit int) ([]*InvalidQuery, error) {
+	return telemetry.DatabaseOperation(ctx, "postgresql SELECT most_wanted_queries", "SELECT", func(ctx context.Context) ([]*InvalidQuery, error) {
+		queries := []*InvalidQuery{}
+		_, err := db.GetDB().WithContext(ctx).Query(&queries, `
 		SELECT invalid.query, invalid.views
 		FROM invalid_queries AS invalid
 		WHERE NOT EXISTS (
@@ -260,6 +296,7 @@ func (u *InvalidQuery) GetMostWanted(limit int) ([]*InvalidQuery, error) {
 		)
 		ORDER BY invalid.views DESC, invalid.query
 		LIMIT ?
-	`, limit)
-	return queries, err
+		`, limit)
+		return queries, err
+	})
 }
