@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"fmt"
@@ -72,10 +73,13 @@ func (h *Handler) auditURLChange(c echo.Context, action logging.AuditAction, out
 		return
 	}
 	authConfig := config.GetConfig().Auth
+	traceID, spanID := logging.TraceIDs(c.Request().Context())
 	event := logging.AuditEvent{
 		Action:    action,
 		Outcome:   outcome,
 		RequestID: logging.RequestID(c),
+		TraceID:   traceID,
+		SpanID:    spanID,
 		SourceIP: utils.ClientIP(
 			c.Request().RemoteAddr,
 			c.Request().Header.Get("X-Forwarded-For"),
@@ -108,7 +112,7 @@ func (h *Handler) Url(c echo.Context) (err error) {
 	key := c.Request().URL.Path[1:]
 	keys := strings.Split(key, ",")
 
-	u, err := urlModel.GetUrlsFromKeys(keys)
+	u, err := urlModel.GetUrlsFromKeys(c.Request().Context(), keys)
 
 	if err != nil {
 		return err
@@ -118,8 +122,9 @@ func (h *Handler) Url(c echo.Context) (err error) {
 
 	if len(keys) != len(u) {
 		missing := h.getSetDifference(keys, u)
+		backgroundContext := context.WithoutCancel(c.Request().Context())
 		go func() {
-			h.logBackgroundResult("record_unresolved_queries", urlQueryModel.IncrementInvalidViewCount(missing))
+			h.logBackgroundResult(backgroundContext, "record_unresolved_queries", urlQueryModel.IncrementInvalidViewCount(backgroundContext, missing))
 		}()
 		if c.Request().Header.Get("Content-Type") != "application/json" {
 			message := fmt.Sprintf("/go/%s?message=%s was not found in the database", missing[0], strings.Join(missing, ", "))
@@ -144,7 +149,7 @@ func (h *Handler) Url(c echo.Context) (err error) {
 		}
 	}
 	if len(aliases) > 0 {
-		aliasUrls, err := urlModel.GetUrlsFromKeys(aliases)
+		aliasUrls, err := urlModel.GetUrlsFromKeys(c.Request().Context(), aliases)
 		if err != nil {
 			return err
 		}
@@ -156,8 +161,9 @@ func (h *Handler) Url(c echo.Context) (err error) {
 	// Increment the view count in the background as we don't want to delay the user
 	// and even if it fails, it shouldn't stop the redirect
 	backgroundKeys := append([]string(nil), keys...)
+	backgroundContext := context.WithoutCancel(c.Request().Context())
 	go func() {
-		h.logBackgroundResult("record_successful_queries", urlModel.IncrementViewCount(backgroundKeys))
+		h.logBackgroundResult(backgroundContext, "record_successful_queries", urlModel.IncrementViewCount(backgroundContext, backgroundKeys))
 	}()
 
 	if len(resolvedUrls) > 1 {
@@ -180,9 +186,9 @@ func (h *Handler) Url(c echo.Context) (err error) {
 
 // isAlias checks if the keys passed in are aliases
 // returns error if an alias of an alias is used
-func (h *Handler) isAlias(alias string) (bool, error) {
+func (h *Handler) isAlias(ctx context.Context, alias string) (bool, error) {
 	keys := strings.Split(alias, ",")
-	u, err := urlModel.GetUrlsFromKeys(keys)
+	u, err := urlModel.GetUrlsFromKeys(ctx, keys)
 	if err != nil {
 		return false, err
 	}
@@ -222,7 +228,7 @@ func (h *Handler) validateUrl(c echo.Context) (*model.URL, error) {
 	_, err := utils.ValidateURL(u.URL)
 	if err != nil {
 		// Not a URL, let's check if it's an alias
-		alias, err := h.isAlias(u.URL)
+		alias, err := h.isAlias(c.Request().Context(), u.URL)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +260,7 @@ func (h *Handler) UpdateUrl(c echo.Context) error {
 		h.auditURLChange(c, logging.AuditURLUpdate, logging.AuditFailure, auditURLKey(c.Param("key")))
 		return err
 	}
-	if err := u.Update(); err != nil {
+	if err := u.Update(c.Request().Context()); err != nil {
 		h.auditURLChange(c, logging.AuditURLUpdate, logging.AuditFailure, u.Key)
 		return err
 	}
@@ -269,7 +275,7 @@ func (h *Handler) CreateUrl(c echo.Context) error {
 		return err
 	}
 	// Save post in database
-	if err := u.Save(); err != nil {
+	if err := u.Save(c.Request().Context()); err != nil {
 		h.auditURLChange(c, logging.AuditURLCreate, logging.AuditFailure, u.Key)
 		message := fmt.Sprintf("%s already exists. To update the url please search for it and use the edit button.", u.Key)
 		return echo.NewHTTPError(http.StatusBadRequest, message)
@@ -285,7 +291,7 @@ func (h *Handler) DeleteUrl(c echo.Context) error {
 		h.auditURLChange(c, logging.AuditURLDelete, logging.AuditFailure, "")
 		return echo.NewHTTPError(http.StatusBadRequest, "The key provided is not valid. It can only contain letters, numbers, spaces, _ and -")
 	}
-	u, err := urlModel.Find(key)
+	u, err := urlModel.Find(c.Request().Context(), key)
 	if err != nil {
 		h.auditURLChange(c, logging.AuditURLDelete, logging.AuditFailure, key)
 		return err
@@ -294,7 +300,7 @@ func (h *Handler) DeleteUrl(c echo.Context) error {
 		h.auditURLChange(c, logging.AuditURLDelete, logging.AuditFailure, key)
 		return echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("%s was not found in the database", key))
 	}
-	if err := u.Delete(); err != nil {
+	if err := u.Delete(c.Request().Context()); err != nil {
 		h.auditURLChange(c, logging.AuditURLDelete, logging.AuditFailure, key)
 		return err
 	}

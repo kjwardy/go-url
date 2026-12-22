@@ -1,9 +1,16 @@
-# Collecting Logs with the OpenTelemetry Collector
+# Collecting Logs and Traces with the OpenTelemetry Collector
 
 The API writes one ECS-shaped JSON object per stdout line when `JSON_LOGS=true`.
 This example uses the OpenTelemetry Collector Contrib `filelog` receiver to
 parse those records, maps the fields to the OpenTelemetry Logs Data Model, and
-exports to Elasticsearch and the debug console.
+exports to Elasticsearch and the debug console. It also receives OTLP/HTTP
+traces when API tracing is enabled.
+
+Set `OTEL_TRACES_EXPORTER=otlp` on the API and set
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318`. The example's
+detailed debug exporter is useful for validating received traces; replace it
+with a durable trace backend exporter for production. Keep the collector
+endpoint on a trusted network.
 
 Set `SERVICE_VERSION` and `SERVICE_ENVIRONMENT` on the app container to include
 release and deployment metadata in the events. This example reads Kubernetes
@@ -12,6 +19,11 @@ ensure the collector can access that directory.
 
 ```yaml
 receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
   filelog/go_url:
     include:
       - /var/log/pods/*/*/*.log
@@ -74,6 +86,10 @@ exporters:
 
 service:
   pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
     logs:
       receivers: [filelog/go_url]
       processors: [transform/go_url, batch]

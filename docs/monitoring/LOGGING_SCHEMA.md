@@ -40,8 +40,8 @@ See the [Elastic Agent example](ELASTIC_AGENT.md) and [OpenTelemetry Collector e
 | `user.id` | native | record attribute | Stable authenticated subject from the identity provider |
 | `go_url.url.key` | custom | record attribute | URL key affected by an audited management action |
 | `error.type` | native | record attribute | Stable error category; never a raw error string |
-| `trace.id` | native | `TraceId` | W3C trace identifier when tracing is introduced |
-| `span.id` | native | `SpanId` | W3C span identifier when tracing is introduced |
+| `trace.id` | native | `TraceId` | W3C trace identifier when trace context is available |
+| `span.id` | native | `SpanId` | W3C span identifier when trace context is available |
 | All other fields | native, matching, or custom | record attributes | Event-specific attributes |
 
 The ingestion pipeline should derive OpenTelemetry `SeverityNumber` from `log.level`. Observation time should be assigned by the collector rather than emitted by the application.
@@ -77,8 +77,8 @@ Every record contains:
 | `user.id` | string | no | Stable authenticated subject from the identity provider |
 | `go_url.url.key` | string | no | URL key affected by an audited management action |
 | `error.type` | string | no | Stable error category, not raw error text |
-| `trace.id` | string | no | W3C trace ID when distributed tracing is introduced |
-| `span.id` | string | no | W3C span ID when distributed tracing is introduced |
+| `trace.id` | string | no | W3C trace ID when trace context is available |
+| `span.id` | string | no | W3C span ID when trace context is available |
 
 Optional fields are omitted rather than emitted as empty strings or `null` values.
 
@@ -153,7 +153,7 @@ Audit events are distinct from request and query events: they use `event.dataset
 | `audit.url.update` | `["change"]` | A URL was updated or an update attempt failed |
 | `audit.url.delete` | `["deletion"]` | A URL was deleted or a delete attempt failed |
 
-Audit events include `@timestamp`, `event.outcome`, `http.request.id`, and `source.ip` when available. Authenticated actions also include `user.name`, `user.id` (the provider subject), and `auth.provider`. Failed authentication includes only the provider and a stable `error.type`; unverified usernames are not recorded. URL management events include the normalized `go_url.url.key` and never include the destination URL or request body. Invalid keys are omitted.
+Audit events include `@timestamp`, `event.outcome`, `http.request.id`, trace identifiers when available, and `source.ip` when available. Authenticated actions also include `user.name`, `user.id` (the provider subject), and `auth.provider`. Failed authentication includes only the provider and a stable `error.type`; unverified usernames are not recorded. URL management events include the normalized `go_url.url.key` and never include the destination URL or request body. Invalid keys are omitted.
 
 `source.ip` uses the direct peer address by default. `X-Forwarded-For` is considered only when `ALLOW_FORWARDED_FOR=true`, using `FORWARDED_FOR_TRUST_LEVEL`; enable this only behind proxies that overwrite or correctly append the header. Authentication failures include invalid login requests, invalid state or nonce, token exchange and validation failures, missing identity claims, and session failures. Credentials, authorization codes, state, nonce, PKCE verifiers, tokens, and provider response bodies are never included.
 
@@ -233,7 +233,21 @@ Errors use the ECS `error.type` and `error.message` fields:
 - Missing or invalid values are replaced with a cryptographically random 32-character hexadecimal ID.
 - The canonical value is returned in the `X-Request-ID` response header.
 - HTTP and URL-query events from the same request use the same `http.request.id`.
-- `trace.id` and `span.id` are reserved for future W3C Trace Context support and are not populated initially.
+- When trace context is available, request, query, audit, and request-generated event logs include `trace.id` and `span.id`.
+- Incoming W3C `traceparent` context is propagated; missing or invalid context starts a new trace when OTLP tracing is enabled.
+
+## Distributed traces
+
+Set `OTEL_TRACES_EXPORTER=otlp` to enable OTLP/HTTP trace export. Configure
+`OTEL_EXPORTER_OTLP_ENDPOINT` to the collector's HTTP endpoint; the default is
+`http://localhost:4318`. Tracing is disabled by default, so existing log and
+metrics behavior is unchanged unless explicitly enabled.
+
+The API creates server spans for application routes and child PostgreSQL spans
+for queries and transactions. Server span names use the HTTP method and route
+template. Health checks and static frontend routes are not traced. Database
+spans include the PostgreSQL system and a stable operation name, but exclude SQL
+text, query parameters, URL keys, usernames, and raw database errors.
 
 ## Data excluded from logs
 

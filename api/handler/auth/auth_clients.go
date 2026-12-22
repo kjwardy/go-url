@@ -179,10 +179,13 @@ func (m *SessionManager) auditAuthentication(c echo.Context, action logging.Audi
 	if m.logger == nil {
 		return
 	}
+	traceID, spanID := logging.TraceIDs(c.Request().Context())
 	event := logging.AuditEvent{
 		Action:    action,
 		Outcome:   outcome,
 		RequestID: logging.RequestID(c),
+		TraceID:   traceID,
+		SpanID:    spanID,
 		SourceIP: utils.ClientIP(
 			c.Request().RemoteAddr,
 			c.Request().Header.Get("X-Forwarded-For"),

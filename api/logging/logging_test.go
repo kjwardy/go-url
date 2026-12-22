@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -187,7 +188,7 @@ func TestSuccessfulQueryLogCategorization(t *testing.T) {
 func TestAuthenticationFailureLog(t *testing.T) {
 	var output bytes.Buffer
 	logger := New(Config{Output: &output})
-	logger.AuthenticationFailure("request-123", "oidc", "invalid_state", "203.0.113.25")
+	logger.AuthenticationFailure(context.Background(), "request-123", "oidc", "invalid_state", "203.0.113.25")
 
 	entry := decodeEntry(t, output.Bytes())
 	assertEqual(t, entry["event.action"], "audit.authentication.failure")

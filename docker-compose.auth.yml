@@ -26,6 +26,9 @@ services:
       OKTA_CLIENT_ID: ${OKTA_CLIENT_ID:-}
       OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET:-}
       OKTA_ISSUER: ${OKTA_ISSUER:-}
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-none}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-go-url-api}
     logging:
       driver: json-file
       options:

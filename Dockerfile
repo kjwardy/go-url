@@ -3,7 +3,7 @@
 ############################
 # Build API
 ############################
-FROM golang:1.24.1-alpine3.21 AS api-builder
+FROM golang:1.26.0-alpine3.23 AS api-builder
 
 WORKDIR /app/api
 
