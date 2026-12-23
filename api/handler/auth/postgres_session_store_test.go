@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-pg/pg"
 	"github.com/gorilla/securecookie"
 	"github.com/kjwardy/go-url/api/config"
 	"github.com/labstack/echo"
@@ -191,5 +192,37 @@ func TestPostgresSessionStoreReturnsRepositoryFailures(t *testing.T) {
 	_, err = store.New(request, sessionName)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("New error = %v, want %v", err, wantErr)
+	}
+}
+
+type recordingSessionDatabase struct {
+	query  string
+	params []interface{}
+}
+
+func (d *recordingSessionDatabase) queryOne(_ context.Context, _ interface{}, query string, params ...interface{}) error {
+	d.query = query
+	d.params = params
+	return pg.ErrNoRows
+}
+
+func (d *recordingSessionDatabase) exec(context.Context, string, ...interface{}) error {
+	return nil
+}
+
+func TestPostgresSessionRepositoryLoadBindsSessionID(t *testing.T) {
+	const sessionID = "session-id"
+	database := &recordingSessionDatabase{}
+	repository := postgresSessionRepository{database: database}
+
+	_, err := repository.load(context.Background(), sessionID)
+	if !errors.Is(err, errSessionNotFound) {
+		t.Fatalf("load error = %v, want %v", err, errSessionNotFound)
+	}
+	if database.query != "SELECT data FROM go_url_sessions WHERE id = ? AND expires_at > now()" {
+		t.Fatalf("query = %q", database.query)
+	}
+	if len(database.params) != 1 || database.params[0] != sessionID {
+		t.Fatalf("query params = %#v, want [%q]", database.params, sessionID)
 	}
 }

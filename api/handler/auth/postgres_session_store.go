@@ -26,8 +26,27 @@ type sessionRepository interface {
 	delete(context.Context, string) error
 }
 
-type postgresSessionRepository struct {
+type sessionDatabase interface {
+	queryOne(context.Context, interface{}, string, ...interface{}) error
+	exec(context.Context, string, ...interface{}) error
+}
+
+type postgresSessionDatabase struct {
 	database *pg.DB
+}
+
+func (d postgresSessionDatabase) queryOne(ctx context.Context, model interface{}, query string, params ...interface{}) error {
+	_, err := d.database.WithContext(ctx).QueryOne(model, query, params...)
+	return err
+}
+
+func (d postgresSessionDatabase) exec(ctx context.Context, query string, params ...interface{}) error {
+	_, err := d.database.WithContext(ctx).Exec(query, params...)
+	return err
+}
+
+type postgresSessionRepository struct {
+	database sessionDatabase
 }
 
 func (r postgresSessionRepository) load(ctx context.Context, id string) ([]byte, error) {
@@ -39,9 +58,11 @@ func (r postgresSessionRepository) load(ctx context.Context, id string) ([]byte,
 		var record struct {
 			Data []byte
 		}
-		_, err := r.database.WithContext(ctx).QueryOne(
+		err := r.database.queryOne(
+			ctx,
 			&record,
 			"SELECT data FROM go_url_sessions WHERE id = ? AND expires_at > now()",
+			id,
 		)
 		if errors.Is(err, pg.ErrNoRows) {
 			return sessionData{}, nil
@@ -62,19 +83,17 @@ func (r postgresSessionRepository) load(ctx context.Context, id string) ([]byte,
 
 func (r postgresSessionRepository) save(ctx context.Context, id string, data []byte, expiresAt time.Time) error {
 	if err := sessionDatabaseOperation(ctx, "postgresql DELETE expired_go_url_sessions", "DELETE", func(ctx context.Context) error {
-		_, err := r.database.WithContext(ctx).Exec("DELETE FROM go_url_sessions WHERE expires_at <= now()")
-		return err
+		return r.database.exec(ctx, "DELETE FROM go_url_sessions WHERE expires_at <= now()")
 	}); err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
 	}
 	if err := sessionDatabaseOperation(ctx, "postgresql INSERT go_url_sessions", "INSERT", func(ctx context.Context) error {
-		_, err := r.database.WithContext(ctx).Exec(`
+		return r.database.exec(ctx, `
 			INSERT INTO go_url_sessions (id, data, expires_at)
 			VALUES (?, ?, ?)
 			ON CONFLICT (id) DO UPDATE
 			SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at
 		`, id, data, expiresAt)
-		return err
 	}); err != nil {
 		return fmt.Errorf("save session: %w", err)
 	}
@@ -83,8 +102,7 @@ func (r postgresSessionRepository) save(ctx context.Context, id string, data []b
 
 func (r postgresSessionRepository) delete(ctx context.Context, id string) error {
 	err := sessionDatabaseOperation(ctx, "postgresql DELETE go_url_sessions", "DELETE", func(ctx context.Context) error {
-		_, err := r.database.WithContext(ctx).Exec("DELETE FROM go_url_sessions WHERE id = ?", id)
-		return err
+		return r.database.exec(ctx, "DELETE FROM go_url_sessions WHERE id = ?", id)
 	})
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
@@ -106,7 +124,7 @@ type postgresSessionStore struct {
 }
 
 func newPostgresSessionStore(database *pg.DB, authConfig config.Auth) *postgresSessionStore {
-	return newSessionStore(postgresSessionRepository{database: database}, authConfig)
+	return newSessionStore(postgresSessionRepository{database: postgresSessionDatabase{database: database}}, authConfig)
 }
 
 func newSessionStore(repository sessionRepository, authConfig config.Auth) *postgresSessionStore {
